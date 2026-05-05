@@ -1,11 +1,19 @@
 import React, { useEffect, useState, useCallback } from "react";
 import { Button } from "./ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "./ui/dropdown-menu";
+import { Download } from "lucide-react";
 import { ReadingTimeline } from "./ReadingTimeline";
 import { LiveAxiomMap } from "./LiveAxiomMap";
 import { SelfCorrectionLog } from "./SelfCorrectionLog";
 import { InterrogationPanel } from "./InterrogationPanel";
 import { PlasticityMeter } from "./PlasticityMeter";
 import { fetchStructure, getSession, processNext } from "../lib/api";
+import { API } from "../lib/api";
 import { toast } from "sonner";
 
 export function SessionDashboard({ sessionId, onBack, onSessionUpdate }) {
@@ -70,6 +78,39 @@ export function SessionDashboard({ sessionId, onBack, onSessionUpdate }) {
           ← back to genesis console
         </button>
         <div className="flex items-center gap-3">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                data-testid="export-btn"
+                variant="outline"
+                disabled={s.chapters_processed === 0}
+                className="border-white/10 hover:border-gold/50 hover:text-gold gap-2"
+              >
+                <Download className="w-3.5 h-3.5" /> export
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              className="bg-zinc-950 border-white/10 text-zinc-200"
+              align="end"
+            >
+              <DropdownMenuItem
+                data-testid="export-markdown"
+                onClick={() => window.open(`${API}/sessions/${s.id}/export?format=markdown`, "_blank")}
+                className="cursor-pointer focus:bg-gold/10 focus:text-gold"
+              >
+                <span className="font-illuminated italic mr-2">Markdown</span>
+                <span className="terminal-text text-zinc-500 text-[10px]">human-readable</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                data-testid="export-json"
+                onClick={() => window.open(`${API}/sessions/${s.id}/export?format=json`, "_blank")}
+                className="cursor-pointer focus:bg-gold/10 focus:text-gold"
+              >
+                <span className="font-illuminated italic mr-2">JSON</span>
+                <span className="terminal-text text-zinc-500 text-[10px]">machine-readable</span>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Button
             data-testid="auto-run-toggle"
             variant="outline"

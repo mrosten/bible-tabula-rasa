@@ -165,6 +165,122 @@ async def get_session(session_id: str):
     return {"session": s, "axioms": axioms, "log": log, "chapters": chapters}
 
 
+@api_router.get("/sessions/{session_id}/export")
+async def export_session(session_id: str, format: str = "json"):
+    """Read-only export of everything the agent has learned. format = json | markdown"""
+    s = await db.sessions.find_one({"id": session_id}, {"_id": 0})
+    if not s:
+        raise HTTPException(404, "Session not found")
+    axioms = await db.axioms.find({"session_id": session_id}, {"_id": 0, "session_id": 0}).sort("chapter_index", 1).to_list(5000)
+    log = await db.correction_log.find({"session_id": session_id}, {"_id": 0, "session_id": 0}).sort("chapter_index", 1).to_list(20000)
+    chapters = await db.chapter_records.find({"session_id": session_id}, {"_id": 0, "session_id": 0}).sort("chapter_index", 1).to_list(5000)
+    queries = await db.queries.find({"session_id": session_id}, {"_id": 0, "session_id": 0}).sort("timestamp", 1).to_list(5000)
+
+    if format == "json":
+        from fastapi.responses import JSONResponse
+        payload = {
+            "exported_at": datetime.now(timezone.utc).isoformat(),
+            "session": s,
+            "axioms": axioms,
+            "self_correction_log": log,
+            "chapter_records": chapters,
+            "interrogations": queries,
+        }
+        slug = "".join(c if c.isalnum() else "-" for c in s["name"]).strip("-").lower() or "agent"
+        filename = f"tabula-rasa_{slug}_{s['chapters_processed']}ch.json"
+        return JSONResponse(
+            content=payload,
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    # markdown export
+    from fastapi.responses import PlainTextResponse
+    lines: List[str] = []
+    lines.append("# Tabula Rasa — Worldview Export")
+    lines.append("")
+    lines.append(f"- **Agent**: {s['name']}")
+    lines.append(f"- **Cognitive substrate**: `{s['model']}`")
+    lines.append(f"- **Created**: {s['created_at']}")
+    lines.append(f"- **Chapters processed**: {s['chapters_processed']} / {TOTAL_CHAPTERS}")
+    lines.append(f"- **Last chapter**: {s.get('last_chapter_ref') or '—'}")
+    lines.append(f"- **Plasticity**: {s.get('plasticity', 0):.2f}")
+    lines.append(f"- **Declared internal state**: _{s.get('last_internal_state','')}_")
+    lines.append("")
+    lines.append("---")
+    lines.append("")
+
+    # Axioms grouped by category
+    lines.append("## Internal Axiom Map")
+    lines.append("")
+    by_cat: Dict[str, List[Dict[str, Any]]] = {}
+    for a in axioms:
+        by_cat.setdefault(a.get("category", "uncategorized"), []).append(a)
+    cat_order = ["divine", "reality", "morality", "self", "society", "cosmology", "causality"]
+    ordered = [c for c in cat_order if c in by_cat] + [c for c in by_cat if c not in cat_order]
+    for cat in ordered:
+        lines.append(f"### {cat.title()} ({len(by_cat[cat])})")
+        lines.append("")
+        for a in by_cat[cat]:
+            lines.append(f"- **[{a.get('chapter_ref','?')}]** {a.get('statement','')} _(confidence {float(a.get('confidence',0)):.2f})_")
+        lines.append("")
+    lines.append("---")
+    lines.append("")
+
+    # Per-chapter trace
+    lines.append("## Path-Dependent Trace (chapter by chapter)")
+    lines.append("")
+    chap_to_log: Dict[int, List[Dict[str, Any]]] = {}
+    for e in log:
+        chap_to_log.setdefault(e["chapter_index"], []).append(e)
+    for ch in chapters:
+        lines.append(f"### {ch['chapter_ref']}")
+        lines.append("")
+        lines.append(f"_Internal state_: {ch.get('internal_state','')}  ")
+        lines.append(f"_Plasticity_: {float(ch.get('plasticity',0)):.2f}  ")
+        if ch.get("summary"):
+            lines.append(f"_Summary_: {ch['summary']}")
+        lines.append("")
+        events = chap_to_log.get(ch["chapter_index"], [])
+        confirms = [e for e in events if e["kind"] == "confirmation"]
+        contras = [e for e in events if e["kind"] == "contradiction"]
+        new_ax = [a for a in axioms if a["chapter_index"] == ch["chapter_index"]]
+        if new_ax:
+            lines.append("**New axioms emitted:**")
+            for a in new_ax:
+                lines.append(f"- [{a.get('category','?')}] {a.get('statement','')} ({float(a.get('confidence',0)):.2f})")
+            lines.append("")
+        if confirms:
+            lines.append("**Confirmations:**")
+            for c in confirms:
+                lines.append(f"- ✓ \"{c.get('axiom','')}\" — {c.get('evidence','')}")
+            lines.append("")
+        if contras:
+            lines.append("**Contradictions / Revisions:**")
+            for c in contras:
+                lines.append(f"- ⚠ \"{c.get('axiom','')}\" → revised: {c.get('revision','')} _( {c.get('evidence','')} )_")
+            lines.append("")
+
+    if queries:
+        lines.append("---")
+        lines.append("")
+        lines.append("## Interrogations")
+        lines.append("")
+        for q in queries:
+            lines.append(f"**Q (@ chapter {q.get('chapters_at_query',0)})**: {q.get('question','')}")
+            lines.append("")
+            lines.append(f"**A**: {q.get('answer','')}")
+            lines.append("")
+
+    md = "\n".join(lines)
+    slug = "".join(c if c.isalnum() else "-" for c in s["name"]).strip("-").lower() or "agent"
+    filename = f"tabula-rasa_{slug}_{s['chapters_processed']}ch.md"
+    return PlainTextResponse(
+        content=md,
+        media_type="text/markdown",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @api_router.delete("/sessions/{session_id}")
 async def delete_session(session_id: str):
     await db.sessions.delete_one({"id": session_id})
