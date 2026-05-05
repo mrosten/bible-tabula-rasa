@@ -1,52 +1,74 @@
-import { useEffect } from "react";
+import { useEffect, useState, useCallback } from "react";
 import "@/App.css";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
-import axios from "axios";
-
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
-const API = `${BACKEND_URL}/api`;
-
-const Home = () => {
-  const helloWorldApi = async () => {
-    try {
-      const response = await axios.get(`${API}/`);
-      console.log(response.data.message);
-    } catch (e) {
-      console.error(e, `errored out requesting / api`);
-    }
-  };
-
-  useEffect(() => {
-    helloWorldApi();
-  }, []);
-
-  return (
-    <div>
-      <header className="App-header">
-        <a
-          className="App-link"
-          href="https://emergent.sh"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <img src="https://avatars.githubusercontent.com/in/1201222?s=120&u=2686cf91179bbafbc7a71bfbc43004cf9ae1acea&v=4" />
-        </a>
-        <p className="mt-5">Building something incredible ~!</p>
-      </header>
-    </div>
-  );
-};
+import { Toaster } from "@/components/ui/sonner";
+import { AppHeader } from "@/components/AppHeader";
+import { GenesisConsole } from "@/components/GenesisConsole";
+import { SessionDashboard } from "@/components/SessionDashboard";
+import { listSessions, deleteSession } from "@/lib/api";
+import { toast } from "sonner";
 
 function App() {
+  const [sessions, setSessions] = useState([]);
+  const [activeSession, setActiveSession] = useState(null);
+
+  const refreshSessions = useCallback(async () => {
+    try {
+      const s = await listSessions();
+      setSessions(s);
+      return s;
+    } catch {
+      return [];
+    }
+  }, []);
+
+  useEffect(() => { refreshSessions(); }, [refreshSessions]);
+
+  const handleCreated = async (s) => {
+    await refreshSessions();
+    setActiveSession(s);
+  };
+
+  const handleDelete = async (id) => {
+    try {
+      await deleteSession(id);
+      toast.success("Session erased");
+      refreshSessions();
+    } catch { toast.error("Failed to delete"); }
+  };
+
+  const handleSessionUpdate = (updated) => {
+    setActiveSession(updated);
+    setSessions((list) => list.map((x) => (x.id === updated.id ? updated : x)));
+  };
+
   return (
-    <div className="App">
-      <BrowserRouter>
-        <Routes>
-          <Route path="/" element={<Home />}>
-            <Route index element={<Home />} />
-          </Route>
-        </Routes>
-      </BrowserRouter>
+    <div className="App min-h-screen text-zinc-100">
+      <AppHeader session={activeSession} onBack={() => setActiveSession(null)} />
+      {activeSession ? (
+        <SessionDashboard
+          sessionId={activeSession.id}
+          onBack={() => { setActiveSession(null); refreshSessions(); }}
+          onSessionUpdate={handleSessionUpdate}
+        />
+      ) : (
+        <GenesisConsole
+          existingSessions={sessions}
+          onCreated={handleCreated}
+          onSelect={(s) => setActiveSession(s)}
+          onDelete={handleDelete}
+        />
+      )}
+      <footer className="border-t border-white/5 mt-16">
+        <div className="max-w-[1480px] mx-auto px-6 py-6 flex items-center justify-between terminal-text text-[11px] text-zinc-600">
+          <div>
+            tabula_rasa · zero-prior ontological induction · path-dependent worldview formation
+          </div>
+          <div className="italic font-serif">
+            "The interpretation of the prophets is constrained by the state established in the pentateuch."
+          </div>
+        </div>
+      </footer>
+      <Toaster theme="dark" position="bottom-right" />
     </div>
   );
 }
