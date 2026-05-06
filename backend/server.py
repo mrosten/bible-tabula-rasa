@@ -12,7 +12,14 @@ from typing import List, Optional, Dict, Any
 from datetime import datetime, timezone
 
 from bible_data import BIBLE_BOOKS, TOTAL_CHAPTERS, get_chapter_index, get_book_chapter_at
-from agent import process_chapter, query_agent, PROVIDER_FOR_MODEL
+from agent import (
+    process_chapter,
+    query_agent,
+    PROVIDER_FOR_MODEL,
+    pick_dialectic_topic,
+    dialectic_turn,
+    extract_emergent_axiom,
+)
 
 
 ROOT_DIR = Path(__file__).parent
@@ -460,6 +467,204 @@ async def interrogate(session_id: str, payload: QueryInput):
 async def list_queries(session_id: str):
     rows = await db.queries.find({"session_id": session_id}, {"_id": 0, "session_id": 0}).sort("timestamp", -1).to_list(200)
     return rows
+
+
+# =====================================================================
+# DIALECTICAL SELF-DIALOGUE ENDPOINTS (additive — uses NEW collections only)
+# =====================================================================
+
+class DialecticStartInput(BaseModel):
+    topic: Optional[str] = None
+
+
+async def _load_session_axioms(session_id: str) -> List[Dict[str, Any]]:
+    return await db.axioms.find(
+        {"session_id": session_id, "status": "active"}, {"_id": 0}
+    ).sort("chapter_index", 1).to_list(2000)
+
+
+async def _load_dialectic_turns(dialectic_id: str) -> List[Dict[str, Any]]:
+    return await db.dialectic_turns.find(
+        {"dialectic_id": dialectic_id}, {"_id": 0}
+    ).sort("turn_index", 1).to_list(2000)
+
+
+@api_router.post("/sessions/{session_id}/dialectic/start")
+async def start_dialectic(session_id: str, payload: DialecticStartInput):
+    s = await db.sessions.find_one({"id": session_id}, {"_id": 0})
+    if not s:
+        raise HTTPException(404, "Session not found")
+    if s.get("chapters_processed", 0) == 0:
+        raise HTTPException(400, "Agent has read nothing yet — cannot dialogue with itself.")
+
+    axioms = await _load_session_axioms(session_id)
+
+    topic = (payload.topic or "").strip()
+    auto_topic = False
+    if not topic:
+        try:
+            topic = await pick_dialectic_topic(s["model"], session_id, axioms)
+            auto_topic = True
+        except Exception as e:
+            logger.exception("Topic pick failed")
+            raise HTTPException(500, f"Topic generation error: {e}")
+
+    did = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+    dialectic_doc = {
+        "id": did,
+        "session_id": session_id,
+        "topic": topic,
+        "topic_auto": auto_topic,
+        "started_at": now,
+        "started_at_chapter": s.get("chapters_processed", 0),
+        "status": "active",
+        "turn_count": 0,
+        "emergent_count": 0,
+    }
+    await db.dialectic_sessions.insert_one(dialectic_doc)
+    return {k: v for k, v in dialectic_doc.items() if k != "_id"}
+
+
+@api_router.post("/dialectics/{dialectic_id}/turn")
+async def dialectic_next_turn(dialectic_id: str):
+    d = await db.dialectic_sessions.find_one({"id": dialectic_id}, {"_id": 0})
+    if not d:
+        raise HTTPException(404, "Dialectic not found")
+    if d["status"] != "active":
+        raise HTTPException(400, "Dialectic is not active.")
+    s = await db.sessions.find_one({"id": d["session_id"]}, {"_id": 0})
+    if not s:
+        raise HTTPException(404, "Parent session not found")
+
+    axioms = await _load_session_axioms(d["session_id"])
+    history = await _load_dialectic_turns(dialectic_id)
+
+    # Determine next role: synthesizer first, then alternate (count only voice turns, not moderator)
+    voice_turns = [t for t in history if t["voice"] in ("synthesizer", "skeptic")]
+    next_voice = "synthesizer" if (len(voice_turns) % 2 == 0) else "skeptic"
+
+    try:
+        text = await dialectic_turn(
+            model=s["model"],
+            dialectic_id=dialectic_id,
+            voice=next_voice,
+            topic=d["topic"],
+            axioms=axioms,
+            history=history,
+        )
+    except Exception as e:
+        logger.exception("Dialectic turn error")
+        raise HTTPException(500, f"Dialectic turn error: {e}")
+
+    now = datetime.now(timezone.utc).isoformat()
+    turn_doc = {
+        "id": str(uuid.uuid4()),
+        "dialectic_id": dialectic_id,
+        "session_id": d["session_id"],
+        "turn_index": len(history),
+        "voice": next_voice,
+        "text": text,
+        "timestamp": now,
+        "emergent_axiom_id": None,
+    }
+    await db.dialectic_turns.insert_one(turn_doc)
+    new_history = history + [{k: v for k, v in turn_doc.items() if k != "_id"}]
+
+    emergent_axiom_payload = None
+    moderator_turn_payload = None
+
+    # After every skeptic turn (i.e. after a synth+skeptic pair), run extractor.
+    if next_voice == "skeptic":
+        try:
+            emergent = await extract_emergent_axiom(
+                model=s["model"],
+                dialectic_id=dialectic_id,
+                topic=d["topic"],
+                axioms=axioms,
+                history=new_history,
+            )
+        except Exception:
+            logger.exception("Emergent extractor failed (non-fatal)")
+            emergent = None
+
+        if emergent:
+            ax_doc = {
+                "id": str(uuid.uuid4()),
+                "session_id": d["session_id"],
+                "category": emergent["category"],
+                "statement": emergent["statement"],
+                "confidence": emergent["confidence"],
+                "chapter_index": s.get("chapters_processed", 1) - 1,
+                "chapter_ref": f"Dialectic@{s.get('chapters_processed', 0)}ch",
+                "status": "active",
+                "provenance": "dialectic",
+                "dialectic_id": dialectic_id,
+                "rationale": emergent.get("rationale", ""),
+                "created_at": now,
+            }
+            await db.axioms.insert_one(ax_doc)
+
+            mod_turn = {
+                "id": str(uuid.uuid4()),
+                "dialectic_id": dialectic_id,
+                "session_id": d["session_id"],
+                "turn_index": len(new_history),
+                "voice": "moderator",
+                "text": f"Emergent axiom: \"{emergent['statement']}\" — {emergent.get('rationale','')}",
+                "timestamp": now,
+                "emergent_axiom_id": ax_doc["id"],
+            }
+            await db.dialectic_turns.insert_one(mod_turn)
+            await db.dialectic_sessions.update_one(
+                {"id": dialectic_id},
+                {"$inc": {"emergent_count": 1, "turn_count": 2}},
+            )
+            emergent_axiom_payload = {k: v for k, v in ax_doc.items() if k not in ("session_id", "_id")}
+            moderator_turn_payload = {k: v for k, v in mod_turn.items() if k not in ("session_id", "_id")}
+        else:
+            await db.dialectic_sessions.update_one(
+                {"id": dialectic_id}, {"$inc": {"turn_count": 1}}
+            )
+    else:
+        await db.dialectic_sessions.update_one(
+            {"id": dialectic_id}, {"$inc": {"turn_count": 1}}
+        )
+
+    return {
+        "turn": {k: v for k, v in turn_doc.items() if k not in ("session_id", "_id")},
+        "moderator_turn": moderator_turn_payload,
+        "emergent_axiom": emergent_axiom_payload,
+    }
+
+
+@api_router.post("/dialectics/{dialectic_id}/stop")
+async def stop_dialectic(dialectic_id: str):
+    r = await db.dialectic_sessions.update_one(
+        {"id": dialectic_id}, {"$set": {"status": "complete"}}
+    )
+    if r.matched_count == 0:
+        raise HTTPException(404, "Dialectic not found")
+    return {"stopped": True}
+
+
+@api_router.get("/sessions/{session_id}/dialectics")
+async def list_dialectics(session_id: str):
+    rows = await db.dialectic_sessions.find(
+        {"session_id": session_id}, {"_id": 0}
+    ).sort("started_at", -1).to_list(100)
+    return rows
+
+
+@api_router.get("/dialectics/{dialectic_id}")
+async def get_dialectic(dialectic_id: str):
+    d = await db.dialectic_sessions.find_one({"id": dialectic_id}, {"_id": 0})
+    if not d:
+        raise HTTPException(404, "Dialectic not found")
+    turns = await db.dialectic_turns.find(
+        {"dialectic_id": dialectic_id}, {"_id": 0, "session_id": 0}
+    ).sort("turn_index", 1).to_list(2000)
+    return {"dialectic": d, "turns": turns}
 
 
 app.include_router(api_router)

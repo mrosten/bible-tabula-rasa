@@ -304,9 +304,16 @@ export function LiveAxiomMap({ axioms }) {
                               >
                                 {a.category}
                               </span>
-                              <span className="terminal-text text-zinc-600 text-[10px]">
-                                {a.chapter_ref}
-                              </span>
+                              <div className="flex items-center gap-1.5">
+                                {a.provenance === "dialectic" && (
+                                  <span className="px-1.5 py-0.5 rounded text-[9px] uppercase tracking-wider border border-emerald-400/40 text-emerald-300 bg-emerald-500/10">
+                                    ∴ emergent
+                                  </span>
+                                )}
+                                <span className="terminal-text text-zinc-600 text-[10px]">
+                                  {a.chapter_ref}
+                                </span>
+                              </div>
                             </div>
                             <div className="font-illuminated text-zinc-100 text-[15px] leading-snug">
                               {a.statement}
@@ -338,6 +345,11 @@ export function LiveAxiomMap({ axioms }) {
                             >
                               {a.category}
                             </span>
+                            {a.provenance === "dialectic" && (
+                              <span className="shrink-0 px-1 py-0.5 rounded text-[9px] uppercase tracking-wider border border-emerald-400/40 text-emerald-300">
+                                ∴
+                              </span>
+                            )}
                             <span className="font-illuminated text-zinc-200 text-[14px] flex-1 truncate">
                               {a.statement}
                             </span>

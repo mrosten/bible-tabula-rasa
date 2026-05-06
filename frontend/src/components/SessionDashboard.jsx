@@ -6,12 +6,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
-import { Download } from "lucide-react";
+import { Download, Sparkles } from "lucide-react";
 import { ReadingTimeline } from "./ReadingTimeline";
 import { LiveAxiomMap } from "./LiveAxiomMap";
 import { SelfCorrectionLog } from "./SelfCorrectionLog";
 import { InterrogationPanel } from "./InterrogationPanel";
 import { PlasticityMeter } from "./PlasticityMeter";
+import { DialecticDialog } from "./DialecticDialog";
 import { fetchStructure, getSession, processNext } from "../lib/api";
 import { API } from "../lib/api";
 import { toast } from "sonner";
@@ -21,6 +22,7 @@ export function SessionDashboard({ sessionId, onBack, onSessionUpdate }) {
   const [structure, setStructure] = useState({ books: [], total_chapters: 1189 });
   const [busy, setBusy] = useState(false);
   const [autoRun, setAutoRun] = useState(false);
+  const [dialecticOpen, setDialecticOpen] = useState(false);
 
   const refresh = useCallback(async () => {
     const d = await getSession(sessionId);
@@ -78,6 +80,15 @@ export function SessionDashboard({ sessionId, onBack, onSessionUpdate }) {
           ← back to genesis console
         </button>
         <div className="flex items-center gap-3">
+          <Button
+            data-testid="dialectic-open-btn"
+            onClick={() => setDialecticOpen(true)}
+            disabled={!data || data.session.chapters_processed === 0}
+            variant="outline"
+            className="border-emerald-500/30 hover:border-emerald-400/60 hover:text-emerald-300 text-emerald-200 gap-2 bg-emerald-500/5"
+          >
+            <Sparkles className="w-3.5 h-3.5" /> auto-think
+          </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -159,6 +170,14 @@ export function SessionDashboard({ sessionId, onBack, onSessionUpdate }) {
           </div>
         </div>
       </div>
+
+      <DialecticDialog
+        open={dialecticOpen}
+        onOpenChange={setDialecticOpen}
+        sessionId={sessionId}
+        chaptersProcessed={s.chapters_processed}
+        onEmergentAxiom={() => refresh()}
+      />
     </div>
   );
 }

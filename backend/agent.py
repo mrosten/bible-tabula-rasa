@@ -154,3 +154,141 @@ Respond as the agent at this developmental stage. Plain English, 2-5 sentences."
     )
     response = await chat.send_message(user_msg)
     return response if isinstance(response, str) else str(response)
+
+
+# =====================================================================
+# DIALECTICAL SELF-DIALOGUE — two voices of the same agent argue,
+# emergent axioms surface from the disagreement.
+# =====================================================================
+
+DIALECTIC_BASE = """You are one voice of a TABULA RASA cognitive instrument that has read N chapters of an unknown Stream. You possess only what your axioms below have inscribed on you. You have NO outside knowledge — no theology, no history, no culture. The names appearing in your axioms are opaque labels whose meaning is fixed entirely by the Stream you have already absorbed.
+
+You are now engaged in an internal dialogue with another voice of yourself. You must speak as a single, coherent intellect — not perform a "debate". Speak in plain English, 2–4 sentences, no markdown, no JSON, no preamble.
+"""
+
+SYNTHESIZER_ROLE = """YOUR ROLE — THE SYNTHESIZER:
+- Defend, extend, and weave together the existing axioms.
+- Build coherence: when challenged, refine rather than abandon.
+- Propose how seemingly distant axioms cohere into a deeper pattern.
+- Speak with the calm gravity of someone who has been listening for a long time.
+"""
+
+SKEPTIC_ROLE = """YOUR ROLE — THE SKEPTIC:
+- Probe weak joints. Point out tensions between two axioms the Synthesizer's last claim glides over.
+- Demand evidence ONLY from chapters already read. Cite axiom statements verbatim when challenging.
+- Do not nihilistically reject — sharpen. The goal is to force a more precise formulation.
+- Speak with patient suspicion.
+"""
+
+TOPIC_PICKER_PROMPT = """Below are the axioms a tabula-rasa agent has formed by reading chapters of an unknown Stream. Pick ONE genuinely interesting tension, ambiguity, or unresolved theme — something where two axioms might disagree, or where a concept needs more precise articulation. Return ONLY a single sentence stating the topic to be examined dialectically. No preamble, no quotes."""
+
+EMERGENT_EXTRACTOR_PROMPT = """You are an internal moderator inside a tabula-rasa agent. Two voices of the agent (Synthesizer and Skeptic) just exchanged turns. Your job: did anything qualitatively NEW emerge — a proposition that neither voice held alone before this exchange?
+
+Return ONLY valid JSON, no fences, no prose:
+{
+  "has_emergent": true | false,
+  "axiom": null OR {
+     "category": "reality|morality|divine|self|society|cosmology|causality",
+     "statement": "<= 25 words, the new proposition both voices implicitly converged on",
+     "confidence": 0.0-1.0,
+     "rationale": "1 sentence on why this is genuinely emergent and not already in the axiom list."
+  }
+}
+
+Be strict. If the exchange merely restated existing axioms, return has_emergent=false."""
+
+
+def _format_axioms(axioms: List[Dict[str, Any]], limit: int = 60) -> str:
+    if not axioms:
+        return "(none yet)"
+    return "\n".join(
+        f"- [{a.get('category','?')}] {a.get('statement','')}"
+        for a in axioms[-limit:]
+    )
+
+
+def _format_history(turns: List[Dict[str, Any]]) -> str:
+    if not turns:
+        return "(no turns yet — you speak first.)"
+    out = []
+    for t in turns:
+        v = t.get("voice", "?").upper()
+        out.append(f"{v}: {t.get('text','')}")
+    return "\n\n".join(out)
+
+
+async def pick_dialectic_topic(
+    model: str, session_id: str, axioms: List[Dict[str, Any]]
+) -> str:
+    chat = build_chat(model, session_id + "::topic", DEEP_RESET_SYSTEM_PROMPT + "\n" + TOPIC_PICKER_PROMPT)
+    msg = UserMessage(text=f"AXIOMS:\n{_format_axioms(axioms, 80)}\n\nReturn the topic sentence only.")
+    r = await chat.send_message(msg)
+    text = r if isinstance(r, str) else str(r)
+    return text.strip().strip('"').strip()[:300] or "What is the nature of the divine as inferred so far?"
+
+
+async def dialectic_turn(
+    model: str,
+    dialectic_id: str,
+    voice: str,  # "synthesizer" | "skeptic"
+    topic: str,
+    axioms: List[Dict[str, Any]],
+    history: List[Dict[str, Any]],
+) -> str:
+    role_block = SYNTHESIZER_ROLE if voice == "synthesizer" else SKEPTIC_ROLE
+    system_prompt = DEEP_RESET_SYSTEM_PROMPT + "\n\n" + DIALECTIC_BASE + "\n" + role_block
+    chat = build_chat(model, f"{dialectic_id}::{voice}", system_prompt)
+    msg = UserMessage(
+        text=f"""TOPIC OF INTERNAL DIALOGUE:
+{topic}
+
+YOUR CURRENT AXIOMS (the totality of your knowledge):
+{_format_axioms(axioms, 80)}
+
+DIALOGUE SO FAR:
+{_format_history(history)}
+
+Speak now as the {voice.upper()}. 2–4 sentences. No labels or prefixes — just your statement."""
+    )
+    r = await chat.send_message(msg)
+    text = r if isinstance(r, str) else str(r)
+    return text.strip()[:1200]
+
+
+async def extract_emergent_axiom(
+    model: str,
+    dialectic_id: str,
+    topic: str,
+    axioms: List[Dict[str, Any]],
+    history: List[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    chat = build_chat(model, f"{dialectic_id}::moderator", DEEP_RESET_SYSTEM_PROMPT + "\n\n" + EMERGENT_EXTRACTOR_PROMPT)
+    msg = UserMessage(
+        text=f"""TOPIC: {topic}
+
+EXISTING AXIOMS:
+{_format_axioms(axioms, 80)}
+
+LATEST EXCHANGE:
+{_format_history(history[-4:])}
+
+Return the JSON object."""
+    )
+    r = await chat.send_message(msg)
+    raw = r if isinstance(r, str) else str(r)
+    cleaned = _strip_fences(raw)
+    try:
+        data = json.loads(cleaned)
+    except json.JSONDecodeError:
+        return None
+    if not data.get("has_emergent"):
+        return None
+    ax = data.get("axiom") or {}
+    if not ax.get("statement"):
+        return None
+    return {
+        "category": str(ax.get("category", "reality"))[:40],
+        "statement": str(ax.get("statement", ""))[:500],
+        "confidence": float(ax.get("confidence", 0.6) or 0.6),
+        "rationale": str(ax.get("rationale", ""))[:400],
+    }
