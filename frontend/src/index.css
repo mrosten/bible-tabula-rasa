@@ -45,6 +45,29 @@
     background-attachment: fixed;
   }
   ::selection { background: rgba(212,175,55,0.3); color: #FAF1D6; }
+
+  /* Aggressive mobile mode: kill compositor-heavy effects on small viewports */
+  @media (max-width: 768px) {
+    body {
+      background-image: none !important;
+      background-color: #050505 !important;
+      background-attachment: scroll;
+    }
+    .panel, .panel-elevated {
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+      background: #0c0c0c !important;
+      box-shadow: none !important;
+    }
+    .glow-gold {
+      box-shadow: inset 0 0 0 1px rgba(212,175,55,0.18) !important;
+    }
+    /* Trim expensive transitions on mobile */
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 80ms !important;
+    }
+  }
 }
 
 @layer utilities {

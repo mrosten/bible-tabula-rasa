@@ -14,7 +14,8 @@ const CATEGORY_COLORS = {
   causality: "border-orange-500/30 text-orange-300 bg-orange-500/10",
 };
 const CAT_ORDER = ["divine", "reality", "morality", "self", "society", "cosmology", "causality"];
-const PER_GROUP_CAP = 40;
+const PER_GROUP_CAP_DESKTOP = 40;
+const PER_GROUP_CAP_MOBILE = 12;
 
 const AxiomCard = React.memo(function AxiomCard({ a }) {
   return (
@@ -75,15 +76,16 @@ const AxiomRow = React.memo(function AxiomRow({ a }) {
   );
 });
 
-export function LiveAxiomMap({ axioms, totalCount = 0, hasMore = false, onLoadOlder, loadingOlder = false }) {
+export function LiveAxiomMap({ axioms, totalCount = 0, hasMore = false, onLoadOlder, loadingOlder = false, isMobile = false }) {
+  const PER_GROUP_CAP = isMobile ? PER_GROUP_CAP_MOBILE : PER_GROUP_CAP_DESKTOP;
   const [groupBy, setGroupBy] = useState("category");
   const [sortBy, setSortBy] = useState("chapter");
   const [search, setSearch] = useState("");
   const [minConf, setMinConf] = useState(0);
-  const [view, setView] = useState("detailed");
+  const [view, setView] = useState(isMobile ? "compact" : "detailed");
   const [activeCats, setActiveCats] = useState(() => new Set(CAT_ORDER));
-  const [collapsed, setCollapsed] = useState({});
-  const [expanded, setExpanded] = useState({}); // group key -> show all (uncapped)
+  const [collapsed, setCollapsed] = useState(() => (isMobile ? { __all__: true } : {}));
+  const [expanded, setExpanded] = useState({});
 
   const counts = useMemo(() => {
     const c = {};
@@ -157,9 +159,7 @@ export function LiveAxiomMap({ axioms, totalCount = 0, hasMore = false, onLoadOl
   const toggleAll = (action) => {
     if (action === "expand") setCollapsed({});
     else {
-      const n = {};
-      for (const g of groups) n[g.key] = true;
-      setCollapsed(n);
+      setCollapsed({ __all__: true });
     }
   };
 
@@ -342,12 +342,12 @@ export function LiveAxiomMap({ axioms, totalCount = 0, hasMore = false, onLoadOl
         ) : (
           <div className="space-y-4">
             {groups.map((g) => {
-              const isCollapsed = !!collapsed[g.key];
+              const isCollapsed = collapsed[g.key] === true || (collapsed.__all__ && collapsed[g.key] !== false);
               return (
                 <section key={g.key} data-testid={`axiom-group-section-${g.key}`}>
                   <button
                     data-testid={`axiom-group-toggle-${g.key}`}
-                    onClick={() => setCollapsed((c) => ({ ...c, [g.key]: !c[g.key] }))}
+                    onClick={() => setCollapsed((c) => ({ ...c, [g.key]: !isCollapsed, __all__: false }))}
                     className="w-full flex items-center gap-2 text-left mb-2 group"
                   >
                     {isCollapsed ? (

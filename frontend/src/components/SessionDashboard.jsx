@@ -15,9 +15,11 @@ import { PlasticityMeter } from "./PlasticityMeter";
 import { DialecticDialog } from "./DialecticDialog";
 import { fetchStructure, getSession, processNext, loadOlderAxioms, loadOlderLog } from "../lib/api";
 import { API } from "../lib/api";
+import { useIsMobile } from "../lib/useIsMobile";
 import { toast } from "sonner";
 
 export function SessionDashboard({ sessionId, onBack, onSessionUpdate }) {
+  const isMobile = useIsMobile();
   const [session, setSession] = useState(null);
   const [axioms, setAxioms] = useState([]);
   const [log, setLog] = useState([]);
@@ -225,6 +227,7 @@ export function SessionDashboard({ sessionId, onBack, onSessionUpdate }) {
             books={structure.books}
             chaptersProcessed={s.chapters_processed}
             lastChapterRef={s.last_chapter_ref}
+            isMobile={isMobile}
           />
         </div>
         <div className="xl:col-span-9 space-y-6">
@@ -240,6 +243,7 @@ export function SessionDashboard({ sessionId, onBack, onSessionUpdate }) {
             hasMore={hasMore.axioms}
             onLoadOlder={onLoadOlderAxioms}
             loadingOlder={loadingOlder.axioms}
+            isMobile={isMobile}
           />
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <SelfCorrectionLog
@@ -248,6 +252,7 @@ export function SessionDashboard({ sessionId, onBack, onSessionUpdate }) {
               hasMore={hasMore.log}
               onLoadOlder={onLoadOlderLog}
               loadingOlder={loadingOlder.log}
+              isMobile={isMobile}
             />
             <InterrogationPanel
               sessionId={sessionId}

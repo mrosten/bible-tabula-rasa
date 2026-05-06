@@ -9,7 +9,8 @@ const KIND_META = {
   summary: { label: "Summaries", color: "text-gold-soft", marker: "∮", short: "SUMMARY" },
 };
 
-const PER_GROUP_CAP = 50;
+const PER_GROUP_CAP_DESKTOP = 50;
+const PER_GROUP_CAP_MOBILE = 12;
 
 const LogEntry = React.memo(function LogEntry({ e, showChapter }) {
   return (
@@ -28,12 +29,13 @@ const LogEntry = React.memo(function LogEntry({ e, showChapter }) {
   );
 });
 
-export function SelfCorrectionLog({ entries, totalCount = 0, hasMore = false, onLoadOlder, loadingOlder = false }) {
+export function SelfCorrectionLog({ entries, totalCount = 0, hasMore = false, onLoadOlder, loadingOlder = false, isMobile = false }) {
+  const PER_GROUP_CAP = isMobile ? PER_GROUP_CAP_MOBILE : PER_GROUP_CAP_DESKTOP;
   const scrollRef = useRef(null);
   const stickToBottomRef = useRef(true);
   const [groupBy, setGroupBy] = useState("chapter");
   const [filters, setFilters] = useState({ confirmation: true, contradiction: true, summary: true });
-  const [collapsed, setCollapsed] = useState({});
+  const [collapsed, setCollapsed] = useState(() => (isMobile ? { __all__: true } : {}));
   const [expanded, setExpanded] = useState({});
   const [search, setSearch] = useState("");
 
@@ -79,9 +81,7 @@ export function SelfCorrectionLog({ entries, totalCount = 0, hasMore = false, on
   const toggleAll = (action) => {
     if (action === "expand") setCollapsed({});
     else {
-      const next = {};
-      for (const g of groups) next[g.key] = true;
-      setCollapsed(next);
+      setCollapsed({ __all__: true });
     }
   };
 
@@ -181,12 +181,12 @@ export function SelfCorrectionLog({ entries, totalCount = 0, hasMore = false, on
           <div className="text-zinc-700 italic">// no events match current filters</div>
         ) : (
           groups.map((g) => {
-            const isCollapsed = !!collapsed[g.key];
+            const isCollapsed = collapsed[g.key] === true || (collapsed.__all__ && collapsed[g.key] !== false);
             return (
               <div key={g.key} className="mb-2">
                 <button
                   data-testid={`log-group-toggle-${g.key}`}
-                  onClick={() => setCollapsed((c) => ({ ...c, [g.key]: !c[g.key] }))}
+                  onClick={() => setCollapsed((c) => ({ ...c, [g.key]: !isCollapsed, __all__: false }))}
                   className="w-full flex items-center gap-2 text-left py-1 px-1 rounded hover:bg-white/5 transition-colors sticky top-0 bg-black/80 backdrop-blur-sm z-10"
                 >
                   {isCollapsed ? <ChevronRight className="w-3.5 h-3.5 text-zinc-500" /> : <ChevronDown className="w-3.5 h-3.5 text-gold" />}
