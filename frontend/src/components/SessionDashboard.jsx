@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState, useCallback, lazy, Suspense } from "react";
 import { Button } from "./ui/button";
 import {
   DropdownMenu,
@@ -12,11 +12,14 @@ import { LiveAxiomMap } from "./LiveAxiomMap";
 import { SelfCorrectionLog } from "./SelfCorrectionLog";
 import { InterrogationPanel } from "./InterrogationPanel";
 import { PlasticityMeter } from "./PlasticityMeter";
-import { DialecticDialog } from "./DialecticDialog";
 import { fetchStructure, getSession, processNext, loadOlderAxioms, loadOlderLog } from "../lib/api";
 import { API } from "../lib/api";
 import { useIsMobile } from "../lib/useIsMobile";
 import { toast } from "sonner";
+
+const DialecticDialog = lazy(() =>
+  import("./DialecticDialog").then((m) => ({ default: m.DialecticDialog }))
+);
 
 export function SessionDashboard({ sessionId, onBack, onSessionUpdate }) {
   const isMobile = useIsMobile();
@@ -237,38 +240,114 @@ export function SessionDashboard({ sessionId, onBack, onSessionUpdate }) {
             chaptersProcessed={s.chapters_processed}
             totalChapters={structure.total_chapters}
           />
-          <LiveAxiomMap
-            axioms={axioms}
-            totalCount={counts.axioms}
-            hasMore={hasMore.axioms}
-            onLoadOlder={onLoadOlderAxioms}
-            loadingOlder={loadingOlder.axioms}
-            isMobile={isMobile}
-          />
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <SelfCorrectionLog
-              entries={log}
-              totalCount={counts.log}
-              hasMore={hasMore.log}
-              onLoadOlder={onLoadOlderLog}
-              loadingOlder={loadingOlder.log}
-              isMobile={isMobile}
-            />
-            <InterrogationPanel
+          {isMobile ? (
+            <MobileTabs
+              axioms={axioms}
+              counts={counts}
+              hasMore={hasMore}
+              onLoadOlderAxioms={onLoadOlderAxioms}
+              onLoadOlderLog={onLoadOlderLog}
+              loadingOlder={loadingOlder}
+              log={log}
               sessionId={sessionId}
               chaptersProcessed={s.chapters_processed}
             />
-          </div>
+          ) : (
+            <>
+              <LiveAxiomMap
+                axioms={axioms}
+                totalCount={counts.axioms}
+                hasMore={hasMore.axioms}
+                onLoadOlder={onLoadOlderAxioms}
+                loadingOlder={loadingOlder.axioms}
+                isMobile={false}
+              />
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <SelfCorrectionLog
+                  entries={log}
+                  totalCount={counts.log}
+                  hasMore={hasMore.log}
+                  onLoadOlder={onLoadOlderLog}
+                  loadingOlder={loadingOlder.log}
+                  isMobile={false}
+                />
+                <InterrogationPanel
+                  sessionId={sessionId}
+                  chaptersProcessed={s.chapters_processed}
+                />
+              </div>
+            </>
+          )}
         </div>
       </div>
 
-      <DialecticDialog
-        open={dialecticOpen}
-        onOpenChange={setDialecticOpen}
-        sessionId={sessionId}
-        chaptersProcessed={s.chapters_processed}
-        onEmergentAxiom={onEmergentAxiom}
-      />
+      {dialecticOpen && (
+        <Suspense fallback={null}>
+          <DialecticDialog
+            open={dialecticOpen}
+            onOpenChange={setDialecticOpen}
+            sessionId={sessionId}
+            chaptersProcessed={s.chapters_processed}
+            onEmergentAxiom={onEmergentAxiom}
+          />
+        </Suspense>
+      )}
+    </div>
+  );
+}
+
+function MobileTabs({ axioms, counts, hasMore, onLoadOlderAxioms, onLoadOlderLog, loadingOlder, log, sessionId, chaptersProcessed }) {
+  const [tab, setTab] = useState("axioms"); // axioms | log | ask
+  const tabs = [
+    { id: "axioms", label: "axioms", count: counts.axioms },
+    { id: "log", label: "log", count: counts.log },
+    { id: "ask", label: "ask", count: null },
+  ];
+  return (
+    <div data-testid="mobile-tabs">
+      <div className="flex gap-1 mb-3 sticky top-16 z-20 bg-black/95 py-2 border-b border-white/5">
+        {tabs.map((t) => (
+          <button
+            key={t.id}
+            data-testid={`mobile-tab-${t.id}`}
+            onClick={() => setTab(t.id)}
+            className={`flex-1 px-3 py-2 rounded text-[12px] uppercase tracking-wider terminal-text transition-colors ${
+              tab === t.id
+                ? "bg-gold/15 text-gold border border-gold/40"
+                : "border border-white/10 text-zinc-500 hover:text-zinc-300"
+            }`}
+          >
+            {t.label}
+            {t.count != null && <span className="ml-1 opacity-60">{t.count}</span>}
+          </button>
+        ))}
+      </div>
+      {tab === "axioms" && (
+        <LiveAxiomMap
+          axioms={axioms}
+          totalCount={counts.axioms}
+          hasMore={hasMore.axioms}
+          onLoadOlder={onLoadOlderAxioms}
+          loadingOlder={loadingOlder.axioms}
+          isMobile={true}
+        />
+      )}
+      {tab === "log" && (
+        <SelfCorrectionLog
+          entries={log}
+          totalCount={counts.log}
+          hasMore={hasMore.log}
+          onLoadOlder={onLoadOlderLog}
+          loadingOlder={loadingOlder.log}
+          isMobile={true}
+        />
+      )}
+      {tab === "ask" && (
+        <InterrogationPanel
+          sessionId={sessionId}
+          chaptersProcessed={chaptersProcessed}
+        />
+      )}
     </div>
   );
 }
