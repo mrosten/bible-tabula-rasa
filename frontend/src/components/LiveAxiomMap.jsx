@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, Search, LayoutGrid, List } from "lucide-react";
 import { Input } from "./ui/input";
 import { Slider } from "./ui/slider";
+import { Button } from "./ui/button";
 
 const CATEGORY_COLORS = {
   reality: "border-blue-500/30 text-blue-300 bg-blue-500/10",
@@ -13,15 +14,76 @@ const CATEGORY_COLORS = {
   causality: "border-orange-500/30 text-orange-300 bg-orange-500/10",
 };
 const CAT_ORDER = ["divine", "reality", "morality", "self", "society", "cosmology", "causality"];
+const PER_GROUP_CAP = 40;
 
-export function LiveAxiomMap({ axioms }) {
-  const [groupBy, setGroupBy] = useState("category"); // category | chapter | confidence
-  const [sortBy, setSortBy] = useState("chapter"); // chapter | confidence
+const AxiomCard = React.memo(function AxiomCard({ a }) {
+  return (
+    <div
+      data-testid={`axiom-${a.id}`}
+      className="hairline rounded-md p-3 bg-black/30 hover:border-gold/30 transition-colors"
+    >
+      <div className="flex items-center justify-between mb-2">
+        <span
+          className={`px-2 py-0.5 rounded text-[10px] uppercase tracking-wider border ${CATEGORY_COLORS[a.category] || "border-zinc-600 text-zinc-400"}`}
+        >
+          {a.category}
+        </span>
+        <div className="flex items-center gap-1.5">
+          {a.provenance === "dialectic" && (
+            <span className="px-1.5 py-0.5 rounded text-[9px] uppercase tracking-wider border border-emerald-400/40 text-emerald-300 bg-emerald-500/10">
+              ∴ emergent
+            </span>
+          )}
+          <span className="terminal-text text-zinc-600 text-[10px]">{a.chapter_ref}</span>
+        </div>
+      </div>
+      <div className="font-illuminated text-zinc-100 text-[15px] leading-snug">{a.statement}</div>
+      <div className="mt-2 flex items-center gap-2">
+        <div className="flex-1 h-0.5 bg-zinc-800 rounded">
+          <div className="h-full bg-gold/70 rounded" style={{ width: `${(a.confidence || 0.7) * 100}%` }} />
+        </div>
+        <span className="terminal-text text-zinc-500 text-[10px]">
+          {(a.confidence || 0.7).toFixed(2)}
+        </span>
+      </div>
+    </div>
+  );
+});
+
+const AxiomRow = React.memo(function AxiomRow({ a }) {
+  return (
+    <li
+      data-testid={`axiom-${a.id}`}
+      className="flex items-center gap-3 px-3 py-2 hover:bg-white/5"
+    >
+      <span
+        className={`shrink-0 px-1.5 py-0.5 rounded text-[9px] uppercase tracking-wider border ${CATEGORY_COLORS[a.category] || "border-zinc-600 text-zinc-400"}`}
+      >
+        {a.category}
+      </span>
+      {a.provenance === "dialectic" && (
+        <span className="shrink-0 px-1 py-0.5 rounded text-[9px] uppercase tracking-wider border border-emerald-400/40 text-emerald-300">
+          ∴
+        </span>
+      )}
+      <span className="font-illuminated text-zinc-200 text-[14px] flex-1 truncate">{a.statement}</span>
+      <span className="terminal-text text-zinc-600 text-[10px] shrink-0">{a.chapter_ref}</span>
+      <span className="terminal-text text-gold/80 text-[10px] shrink-0 w-9 text-right">
+        {(a.confidence || 0.7).toFixed(2)}
+      </span>
+    </li>
+  );
+});
+
+export function LiveAxiomMap({ axioms, totalCount = 0, hasMore = false, onLoadOlder, loadingOlder = false }) {
+  const [groupBy, setGroupBy] = useState("category");
+  const [sortBy, setSortBy] = useState("chapter");
   const [search, setSearch] = useState("");
   const [minConf, setMinConf] = useState(0);
-  const [view, setView] = useState("detailed"); // detailed | compact
+  const [view, setView] = useState("detailed");
   const [activeCats, setActiveCats] = useState(() => new Set(CAT_ORDER));
   const [collapsed, setCollapsed] = useState({});
+  const [expanded, setExpanded] = useState({}); // group key -> show all (uncapped)
 
   const counts = useMemo(() => {
     const c = {};
@@ -102,17 +164,9 @@ export function LiveAxiomMap({ axioms }) {
   };
 
   return (
-    <div className="panel-elevated rounded-lg p-6 relative overflow-hidden" data-testid="axiom-map">
-      <div
-        className="pointer-events-none absolute inset-0 opacity-[0.04] mix-blend-screen"
-        style={{
-          backgroundImage:
-            "url('https://images.unsplash.com/photo-1647356161576-4e80c6619a0e?crop=entropy&cs=srgb&fm=jpg&q=60&w=1400')",
-          backgroundSize: "cover",
-        }}
-      />
+    <div className="panel-elevated rounded-lg p-6 relative" data-testid="axiom-map">
       <div className="relative">
-        <div className="flex items-baseline justify-between mb-4">
+        <div className="flex items-baseline justify-between mb-4 gap-4">
           <div>
             <div className="terminal-text text-zinc-500 uppercase tracking-[0.2em] text-[10px]">
               internal_axiom_map
@@ -121,11 +175,31 @@ export function LiveAxiomMap({ axioms }) {
               The Worldview, <span className="italic text-gold">crystallizing</span>.
             </div>
           </div>
-          <div className="terminal-text text-zinc-500 text-sm">
-            <span className="text-gold">{visible.length}</span>
-            <span className="text-zinc-600"> / {axioms.length}</span> propositions
+          <div className="terminal-text text-zinc-500 text-sm text-right">
+            <div>
+              <span className="text-gold">{visible.length}</span>
+              <span className="text-zinc-600"> visible · {axioms.length} loaded</span>
+            </div>
+            {totalCount > axioms.length && (
+              <div className="text-zinc-600 text-[11px]">{totalCount} total in db</div>
+            )}
           </div>
         </div>
+
+        {hasMore && (
+          <div className="mb-3">
+            <Button
+              data-testid="axiom-load-older"
+              onClick={onLoadOlder}
+              disabled={loadingOlder}
+              variant="outline"
+              size="sm"
+              className="w-full border-white/10 hover:border-gold/40 hover:text-gold text-zinc-400 h-8 terminal-text text-[11px]"
+            >
+              {loadingOlder ? "loading older axioms…" : `↑ load older axioms (${totalCount - axioms.length} more)`}
+            </Button>
+          </div>
+        )}
 
         {/* Search + view toggle */}
         <div className="flex flex-wrap items-center gap-2 mb-3">
@@ -288,81 +362,42 @@ export function LiveAxiomMap({ axioms }) {
                     <div className="flex-1 h-px bg-gradient-to-r from-gold/30 to-transparent ml-2" />
                   </button>
 
-                  {!isCollapsed &&
-                    (view === "detailed" ? (
-                      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-                        {g.items.map((a, i) => (
-                          <div
-                            key={a.id}
-                            data-testid={`axiom-${a.id}`}
-                            className="hairline rounded-md p-3 bg-black/30 hover:border-gold/30 transition-all animate-fade-in-up"
-                            style={{ animationDelay: `${Math.min(i * 20, 200)}ms` }}
-                          >
-                            <div className="flex items-center justify-between mb-2">
-                              <span
-                                className={`px-2 py-0.5 rounded text-[10px] uppercase tracking-wider border ${CATEGORY_COLORS[a.category] || "border-zinc-600 text-zinc-400"}`}
-                              >
-                                {a.category}
-                              </span>
-                              <div className="flex items-center gap-1.5">
-                                {a.provenance === "dialectic" && (
-                                  <span className="px-1.5 py-0.5 rounded text-[9px] uppercase tracking-wider border border-emerald-400/40 text-emerald-300 bg-emerald-500/10">
-                                    ∴ emergent
-                                  </span>
-                                )}
-                                <span className="terminal-text text-zinc-600 text-[10px]">
-                                  {a.chapter_ref}
-                                </span>
-                              </div>
-                            </div>
-                            <div className="font-illuminated text-zinc-100 text-[15px] leading-snug">
-                              {a.statement}
-                            </div>
-                            <div className="mt-2 flex items-center gap-2">
-                              <div className="flex-1 h-0.5 bg-zinc-800 rounded">
-                                <div
-                                  className="h-full bg-gold/70 rounded"
-                                  style={{ width: `${(a.confidence || 0.7) * 100}%` }}
-                                />
-                              </div>
-                              <span className="terminal-text text-zinc-500 text-[10px]">
-                                {(a.confidence || 0.7).toFixed(2)}
-                              </span>
-                            </div>
+                  {!isCollapsed && (() => {
+                    const showAll = !!expanded[g.key];
+                    const items = showAll ? g.items : g.items.slice(0, PER_GROUP_CAP);
+                    const hidden = g.items.length - items.length;
+                    return (
+                      <>
+                        {view === "detailed" ? (
+                          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                            {items.map((a) => (<AxiomCard key={a.id} a={a} />))}
                           </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <ul className="hairline rounded-md bg-black/20 divide-y divide-white/5">
-                        {g.items.map((a) => (
-                          <li
-                            key={a.id}
-                            data-testid={`axiom-${a.id}`}
-                            className="flex items-center gap-3 px-3 py-2 hover:bg-white/5"
+                        ) : (
+                          <ul className="hairline rounded-md bg-black/20 divide-y divide-white/5">
+                            {items.map((a) => (<AxiomRow key={a.id} a={a} />))}
+                          </ul>
+                        )}
+                        {hidden > 0 && (
+                          <button
+                            data-testid={`axiom-show-more-${g.key}`}
+                            onClick={() => setExpanded((e) => ({ ...e, [g.key]: true }))}
+                            className="mt-2 w-full text-center terminal-text text-[10px] uppercase tracking-wider text-zinc-500 hover:text-gold py-1.5 border border-dashed border-white/10 hover:border-gold/40 rounded"
                           >
-                            <span
-                              className={`shrink-0 px-1.5 py-0.5 rounded text-[9px] uppercase tracking-wider border ${CATEGORY_COLORS[a.category] || "border-zinc-600 text-zinc-400"}`}
-                            >
-                              {a.category}
-                            </span>
-                            {a.provenance === "dialectic" && (
-                              <span className="shrink-0 px-1 py-0.5 rounded text-[9px] uppercase tracking-wider border border-emerald-400/40 text-emerald-300">
-                                ∴
-                              </span>
-                            )}
-                            <span className="font-illuminated text-zinc-200 text-[14px] flex-1 truncate">
-                              {a.statement}
-                            </span>
-                            <span className="terminal-text text-zinc-600 text-[10px] shrink-0">
-                              {a.chapter_ref}
-                            </span>
-                            <span className="terminal-text text-gold/80 text-[10px] shrink-0 w-9 text-right">
-                              {(a.confidence || 0.7).toFixed(2)}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    ))}
+                            show {hidden} more in this group
+                          </button>
+                        )}
+                        {showAll && g.items.length > PER_GROUP_CAP && (
+                          <button
+                            data-testid={`axiom-show-less-${g.key}`}
+                            onClick={() => setExpanded((e) => ({ ...e, [g.key]: false }))}
+                            className="mt-2 w-full text-center terminal-text text-[10px] uppercase tracking-wider text-zinc-500 hover:text-gold py-1.5 border border-dashed border-white/10 hover:border-gold/40 rounded"
+                          >
+                            collapse to first {PER_GROUP_CAP}
+                          </button>
+                        )}
+                      </>
+                    );
+                  })()}
                 </section>
               );
             })}

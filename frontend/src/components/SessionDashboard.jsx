@@ -13,28 +13,70 @@ import { SelfCorrectionLog } from "./SelfCorrectionLog";
 import { InterrogationPanel } from "./InterrogationPanel";
 import { PlasticityMeter } from "./PlasticityMeter";
 import { DialecticDialog } from "./DialecticDialog";
-import { fetchStructure, getSession, processNext } from "../lib/api";
+import { fetchStructure, getSession, processNext, loadOlderAxioms, loadOlderLog } from "../lib/api";
 import { API } from "../lib/api";
 import { toast } from "sonner";
 
 export function SessionDashboard({ sessionId, onBack, onSessionUpdate }) {
-  const [data, setData] = useState(null);
+  const [session, setSession] = useState(null);
+  const [axioms, setAxioms] = useState([]);
+  const [log, setLog] = useState([]);
+  const [counts, setCounts] = useState({ axioms: 0, log: 0, chapters: 0 });
+  const [hasMore, setHasMore] = useState({ axioms: false, log: false });
+  const [oldestIdx, setOldestIdx] = useState({ axioms: null, log: null });
   const [structure, setStructure] = useState({ books: [], total_chapters: 1189 });
   const [busy, setBusy] = useState(false);
   const [autoRun, setAutoRun] = useState(false);
   const [dialecticOpen, setDialecticOpen] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState({ axioms: false, log: false });
 
-  const refresh = useCallback(async () => {
-    const d = await getSession(sessionId);
-    setData(d);
+  // Initial load — fetch only the most recent 300 items
+  const initialLoad = useCallback(async () => {
+    const d = await getSession(sessionId, { limit: 300 });
+    setSession(d.session);
+    setAxioms(d.axioms || []);
+    setLog(d.log || []);
+    setCounts(d.counts || { axioms: 0, log: 0, chapters: 0 });
+    setHasMore(d.has_more || { axioms: false, log: false });
+    setOldestIdx({
+      axioms: d.axioms?.[0]?.chapter_index ?? null,
+      log: d.log?.[0]?.chapter_index ?? null,
+    });
     onSessionUpdate?.(d.session);
     return d;
   }, [sessionId, onSessionUpdate]);
 
   useEffect(() => {
     fetchStructure().then(setStructure).catch(() => {});
-    refresh().catch(() => toast.error("Failed to load session"));
-  }, [refresh]);
+    initialLoad().catch(() => toast.error("Failed to load session"));
+  }, [initialLoad]);
+
+  // Append deltas from process-next WITHOUT re-fetching everything
+  const applyDelta = useCallback((r) => {
+    setSession((prev) => prev ? ({
+      ...prev,
+      chapters_processed: r.chapters_processed,
+      last_chapter_ref: r.chapter_ref,
+      plasticity: r.plasticity,
+      last_internal_state: r.internal_state,
+      last_summary: r.summary,
+    }) : prev);
+    if (r.new_axioms?.length) {
+      setAxioms((prev) => [...prev, ...r.new_axioms]);
+      setCounts((c) => ({ ...c, axioms: c.axioms + r.new_axioms.length }));
+    }
+    if (r.log_entries?.length) {
+      setLog((prev) => [...prev, ...r.log_entries]);
+      setCounts((c) => ({ ...c, log: c.log + r.log_entries.length }));
+    }
+    setCounts((c) => ({ ...c, chapters: c.chapters + 1 }));
+    onSessionUpdate?.({
+      id: sessionId,
+      chapters_processed: r.chapters_processed,
+      last_chapter_ref: r.chapter_ref,
+      plasticity: r.plasticity,
+    });
+  }, [onSessionUpdate, sessionId]);
 
   const advance = useCallback(async () => {
     if (busy) return;
@@ -42,7 +84,7 @@ export function SessionDashboard({ sessionId, onBack, onSessionUpdate }) {
     try {
       const r = await processNext(sessionId);
       toast.success(`Processed ${r.chapter_ref}`);
-      await refresh();
+      applyDelta(r);
       return r;
     } catch (e) {
       toast.error(e?.response?.data?.detail || "Processing failed");
@@ -51,16 +93,48 @@ export function SessionDashboard({ sessionId, onBack, onSessionUpdate }) {
     } finally {
       setBusy(false);
     }
-  }, [busy, sessionId, refresh]);
+  }, [busy, sessionId, applyDelta]);
 
   // Auto-run loop
   useEffect(() => {
     if (!autoRun || busy) return;
     const t = setTimeout(() => { advance(); }, 600);
     return () => clearTimeout(t);
-  }, [autoRun, busy, advance, data]);
+  }, [autoRun, busy, advance, counts.chapters]);
 
-  if (!data) {
+  const onLoadOlderAxioms = useCallback(async () => {
+    if (!hasMore.axioms || loadingOlder.axioms) return;
+    setLoadingOlder((l) => ({ ...l, axioms: true }));
+    try {
+      const before = oldestIdx.axioms ?? 0;
+      const r = await loadOlderAxioms(sessionId, before, 200);
+      setAxioms((prev) => [...r.items, ...prev]);
+      setHasMore((h) => ({ ...h, axioms: r.has_more }));
+      setOldestIdx((o) => ({ ...o, axioms: r.oldest_loaded_chapter_index ?? o.axioms }));
+    } catch { toast.error("Failed to load older axioms"); }
+    finally { setLoadingOlder((l) => ({ ...l, axioms: false })); }
+  }, [sessionId, hasMore.axioms, loadingOlder.axioms, oldestIdx.axioms]);
+
+  const onLoadOlderLog = useCallback(async () => {
+    if (!hasMore.log || loadingOlder.log) return;
+    setLoadingOlder((l) => ({ ...l, log: true }));
+    try {
+      const before = oldestIdx.log ?? 0;
+      const r = await loadOlderLog(sessionId, before, 200);
+      setLog((prev) => [...r.items, ...prev]);
+      setHasMore((h) => ({ ...h, log: r.has_more }));
+      setOldestIdx((o) => ({ ...o, log: r.oldest_loaded_chapter_index ?? o.log }));
+    } catch { toast.error("Failed to load older log entries"); }
+    finally { setLoadingOlder((l) => ({ ...l, log: false })); }
+  }, [sessionId, hasMore.log, loadingOlder.log, oldestIdx.log]);
+
+  // When a dialectic emits a new emergent axiom, append it incrementally
+  const onEmergentAxiom = useCallback((ax) => {
+    setAxioms((prev) => [...prev, ax]);
+    setCounts((c) => ({ ...c, axioms: c.axioms + 1 }));
+  }, []);
+
+  if (!session) {
     return (
       <div className="max-w-[1480px] mx-auto px-6 py-16 text-center">
         <div className="font-illuminated text-zinc-600 italic text-2xl">Loading consciousness…</div>
@@ -68,7 +142,7 @@ export function SessionDashboard({ sessionId, onBack, onSessionUpdate }) {
     );
   }
 
-  const s = data.session;
+  const s = session;
   return (
     <div className="max-w-[1480px] mx-auto px-6 py-6">
       <div className="flex items-center justify-between mb-6">
@@ -83,7 +157,7 @@ export function SessionDashboard({ sessionId, onBack, onSessionUpdate }) {
           <Button
             data-testid="dialectic-open-btn"
             onClick={() => setDialecticOpen(true)}
-            disabled={!data || data.session.chapters_processed === 0}
+            disabled={s.chapters_processed === 0}
             variant="outline"
             className="border-emerald-500/30 hover:border-emerald-400/60 hover:text-emerald-300 text-emerald-200 gap-2 bg-emerald-500/5"
           >
@@ -160,9 +234,21 @@ export function SessionDashboard({ sessionId, onBack, onSessionUpdate }) {
             chaptersProcessed={s.chapters_processed}
             totalChapters={structure.total_chapters}
           />
-          <LiveAxiomMap axioms={data.axioms} />
+          <LiveAxiomMap
+            axioms={axioms}
+            totalCount={counts.axioms}
+            hasMore={hasMore.axioms}
+            onLoadOlder={onLoadOlderAxioms}
+            loadingOlder={loadingOlder.axioms}
+          />
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <SelfCorrectionLog entries={data.log} />
+            <SelfCorrectionLog
+              entries={log}
+              totalCount={counts.log}
+              hasMore={hasMore.log}
+              onLoadOlder={onLoadOlderLog}
+              loadingOlder={loadingOlder.log}
+            />
             <InterrogationPanel
               sessionId={sessionId}
               chaptersProcessed={s.chapters_processed}
@@ -176,7 +262,7 @@ export function SessionDashboard({ sessionId, onBack, onSessionUpdate }) {
         onOpenChange={setDialecticOpen}
         sessionId={sessionId}
         chaptersProcessed={s.chapters_processed}
-        onEmergentAxiom={() => refresh()}
+        onEmergentAxiom={onEmergentAxiom}
       />
     </div>
   );

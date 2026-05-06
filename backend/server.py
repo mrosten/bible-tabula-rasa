@@ -162,14 +162,84 @@ async def list_sessions():
 
 
 @api_router.get("/sessions/{session_id}")
-async def get_session(session_id: str):
+async def get_session(session_id: str, limit: int = 300, before_chapter: Optional[int] = None):
+    """Paginated session fetch. Returns the MOST RECENT `limit` axioms / log / chapters.
+    Use `before_chapter` to page older data. Counts are always full."""
     s = await db.sessions.find_one({"id": session_id}, {"_id": 0})
     if not s:
         raise HTTPException(404, "Session not found")
-    axioms = await db.axioms.find({"session_id": session_id}, {"_id": 0, "session_id": 0}).sort("chapter_index", 1).to_list(2000)
-    log = await db.correction_log.find({"session_id": session_id}, {"_id": 0, "session_id": 0}).sort("chapter_index", 1).to_list(5000)
-    chapters = await db.chapter_records.find({"session_id": session_id}, {"_id": 0, "session_id": 0}).sort("chapter_index", 1).to_list(2000)
-    return {"session": s, "axioms": axioms, "log": log, "chapters": chapters}
+    limit = max(1, min(limit, 2000))
+
+    ax_q: Dict[str, Any] = {"session_id": session_id}
+    log_q: Dict[str, Any] = {"session_id": session_id}
+    ch_q: Dict[str, Any] = {"session_id": session_id}
+    if before_chapter is not None:
+        ax_q["chapter_index"] = {"$lt": before_chapter}
+        log_q["chapter_index"] = {"$lt": before_chapter}
+        ch_q["chapter_index"] = {"$lt": before_chapter}
+
+    # Sort descending (most recent), limit, then reverse for ascending render order.
+    axioms = await db.axioms.find(ax_q, {"_id": 0, "session_id": 0}).sort("chapter_index", -1).limit(limit).to_list(limit)
+    axioms.reverse()
+    log = await db.correction_log.find(log_q, {"_id": 0, "session_id": 0}).sort("chapter_index", -1).limit(limit).to_list(limit)
+    log.reverse()
+    chapters = await db.chapter_records.find(ch_q, {"_id": 0, "session_id": 0}).sort("chapter_index", -1).limit(limit).to_list(limit)
+    chapters.reverse()
+
+    total_axioms = await db.axioms.count_documents({"session_id": session_id})
+    total_log = await db.correction_log.count_documents({"session_id": session_id})
+    total_chapters = await db.chapter_records.count_documents({"session_id": session_id})
+
+    oldest_loaded = axioms[0]["chapter_index"] if axioms else None
+    oldest_log = log[0]["chapter_index"] if log else None
+
+    return {
+        "session": s,
+        "axioms": axioms,
+        "log": log,
+        "chapters": chapters,
+        "counts": {"axioms": total_axioms, "log": total_log, "chapters": total_chapters},
+        "has_more": {
+            "axioms": len(axioms) < total_axioms if before_chapter is None else oldest_loaded is not None and oldest_loaded > 0,
+            "log": len(log) < total_log if before_chapter is None else oldest_log is not None and oldest_log > 0,
+        },
+        "oldest_loaded_chapter_index": oldest_loaded,
+    }
+
+
+@api_router.get("/sessions/{session_id}/axioms")
+async def list_axioms_page(
+    session_id: str,
+    before_chapter_index: Optional[int] = None,
+    limit: int = 200,
+):
+    """Page older axioms (strictly < before_chapter_index). Returns ascending order."""
+    limit = max(1, min(limit, 2000))
+    q: Dict[str, Any] = {"session_id": session_id}
+    if before_chapter_index is not None:
+        q["chapter_index"] = {"$lt": before_chapter_index}
+    items = await db.axioms.find(q, {"_id": 0, "session_id": 0}).sort("chapter_index", -1).limit(limit).to_list(limit)
+    items.reverse()
+    oldest = items[0]["chapter_index"] if items else None
+    has_more = oldest is not None and oldest > 0
+    return {"items": items, "has_more": has_more, "oldest_loaded_chapter_index": oldest}
+
+
+@api_router.get("/sessions/{session_id}/log")
+async def list_log_page(
+    session_id: str,
+    before_chapter_index: Optional[int] = None,
+    limit: int = 200,
+):
+    limit = max(1, min(limit, 2000))
+    q: Dict[str, Any] = {"session_id": session_id}
+    if before_chapter_index is not None:
+        q["chapter_index"] = {"$lt": before_chapter_index}
+    items = await db.correction_log.find(q, {"_id": 0, "session_id": 0}).sort("chapter_index", -1).limit(limit).to_list(limit)
+    items.reverse()
+    oldest = items[0]["chapter_index"] if items else None
+    has_more = oldest is not None and oldest > 0
+    return {"items": items, "has_more": has_more, "oldest_loaded_chapter_index": oldest}
 
 
 @api_router.get("/sessions/{session_id}/export")

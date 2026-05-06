@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Search } from "lucide-react";
 import { Input } from "./ui/input";
+import { Button } from "./ui/button";
 
 const KIND_META = {
   confirmation: { label: "Confirmations", color: "text-emerald-400", marker: "+", short: "CONFIRM" },
@@ -8,12 +9,32 @@ const KIND_META = {
   summary: { label: "Summaries", color: "text-gold-soft", marker: "∮", short: "SUMMARY" },
 };
 
-export function SelfCorrectionLog({ entries }) {
+const PER_GROUP_CAP = 50;
+
+const LogEntry = React.memo(function LogEntry({ e, showChapter }) {
+  return (
+    <div className="leading-relaxed">
+      {showChapter && <span className="text-zinc-700 mr-1">[{e.chapter_ref}]</span>}
+      {e.kind === "confirmation" && (
+        <><span className="text-emerald-400">+ CONFIRM</span> <span className="text-zinc-300">"{e.axiom}"</span> <span className="text-zinc-600">→ {e.evidence}</span></>
+      )}
+      {e.kind === "contradiction" && (
+        <><span className="text-rose-400">⚠ CONTRADICT</span> <span className="text-zinc-300">"{e.axiom}"</span> <span className="text-zinc-500">→ revised: {e.revision}</span> <span className="text-zinc-600">({e.evidence})</span></>
+      )}
+      {e.kind === "summary" && (
+        <><span className="text-gold-soft">∮ SUMMARY</span> <span className="text-zinc-400 italic font-serif text-sm">{e.text}</span></>
+      )}
+    </div>
+  );
+});
+
+export function SelfCorrectionLog({ entries, totalCount = 0, hasMore = false, onLoadOlder, loadingOlder = false }) {
   const scrollRef = useRef(null);
   const stickToBottomRef = useRef(true);
   const [groupBy, setGroupBy] = useState("chapter");
   const [filters, setFilters] = useState({ confirmation: true, contradiction: true, summary: true });
   const [collapsed, setCollapsed] = useState({});
+  const [expanded, setExpanded] = useState({});
   const [search, setSearch] = useState("");
 
   const visible = useMemo(() => {
@@ -79,10 +100,28 @@ export function SelfCorrectionLog({ entries }) {
           </div>
           <div className="font-illuminated text-xl text-zinc-100">Confirmations &amp; Contradictions</div>
         </div>
-        <div className="terminal-text text-zinc-600 text-[11px]">
-          {visible.length} / {entries.length} events
+        <div className="terminal-text text-zinc-600 text-[11px] text-right">
+          <div>{visible.length} / {entries.length} loaded</div>
+          {totalCount > entries.length && (
+            <div className="text-zinc-700">{totalCount} total in db</div>
+          )}
         </div>
       </div>
+
+      {hasMore && (
+        <div className="mb-3">
+          <Button
+            data-testid="log-load-older"
+            onClick={onLoadOlder}
+            disabled={loadingOlder}
+            variant="outline"
+            size="sm"
+            className="w-full border-white/10 hover:border-gold/40 hover:text-gold text-zinc-400 h-8 terminal-text text-[11px]"
+          >
+            {loadingOlder ? "loading older events…" : `↑ load older events (${totalCount - entries.length} more)`}
+          </Button>
+        </div>
+      )}
 
       {/* Search */}
       <div className="relative mb-3">
@@ -154,24 +193,36 @@ export function SelfCorrectionLog({ entries }) {
                   <span className="font-illuminated text-[14px] text-zinc-200 italic">{g.label}</span>
                   <span className="terminal-text text-zinc-600 text-[10px]">· {g.items.length}</span>
                 </button>
-                {!isCollapsed && (
-                  <div className="pl-5 border-l border-white/5 ml-1 mt-1 space-y-1.5">
-                    {g.items.map((e) => (
-                      <div key={e.id} className="leading-relaxed">
-                        {groupBy === "kind" && <span className="text-zinc-700 mr-1">[{e.chapter_ref}]</span>}
-                        {e.kind === "confirmation" && (
-                          <><span className="text-emerald-400">+ CONFIRM</span> <span className="text-zinc-300">"{e.axiom}"</span> <span className="text-zinc-600">→ {e.evidence}</span></>
-                        )}
-                        {e.kind === "contradiction" && (
-                          <><span className="text-rose-400">⚠ CONTRADICT</span> <span className="text-zinc-300">"{e.axiom}"</span> <span className="text-zinc-500">→ revised: {e.revision}</span> <span className="text-zinc-600">({e.evidence})</span></>
-                        )}
-                        {e.kind === "summary" && (
-                          <><span className="text-gold-soft">∮ SUMMARY</span> <span className="text-zinc-400 italic font-serif text-sm">{e.text}</span></>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
+                {!isCollapsed && (() => {
+                  const showAll = !!expanded[g.key];
+                  const items = showAll ? g.items : g.items.slice(0, PER_GROUP_CAP);
+                  const hidden = g.items.length - items.length;
+                  return (
+                    <div className="pl-5 border-l border-white/5 ml-1 mt-1 space-y-1.5">
+                      {items.map((e) => (
+                        <LogEntry key={e.id} e={e} showChapter={groupBy === "kind"} />
+                      ))}
+                      {hidden > 0 && (
+                        <button
+                          data-testid={`log-show-more-${g.key}`}
+                          onClick={() => setExpanded((x) => ({ ...x, [g.key]: true }))}
+                          className="w-full text-center text-zinc-500 hover:text-gold py-1 border border-dashed border-white/10 hover:border-gold/40 rounded text-[10px] uppercase"
+                        >
+                          show {hidden} more in this group
+                        </button>
+                      )}
+                      {showAll && g.items.length > PER_GROUP_CAP && (
+                        <button
+                          data-testid={`log-show-less-${g.key}`}
+                          onClick={() => setExpanded((x) => ({ ...x, [g.key]: false }))}
+                          className="w-full text-center text-zinc-500 hover:text-gold py-1 border border-dashed border-white/10 hover:border-gold/40 rounded text-[10px] uppercase"
+                        >
+                          collapse to first {PER_GROUP_CAP}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             );
           })
