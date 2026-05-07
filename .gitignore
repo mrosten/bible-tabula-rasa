@@ -48,6 +48,7 @@ dump.rdb
 
 # Python
 __pycache__/
+.env
 *pyc*
 venv/
 .venv/
